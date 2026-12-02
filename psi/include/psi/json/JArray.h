@@ -64,6 +64,13 @@ public:
      */
     std::string toString() const;
 
+    /**
+     * @brief Write the same text as toString() into @p os (nested values go into the same stream)
+     *
+     * @param os target stream
+     */
+    void writeTo(std::ostream &os) const;
+
 private:
     JArray(const JArray &) = delete;
     JArray operator=(const JArray &) = delete;

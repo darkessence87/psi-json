@@ -23,11 +23,12 @@ public:
 
     /**
      * @brief insert
-     * 
+     *
      * @param key key
      * @param value value
+     * @return JValue& the inserted value (a key may occur more than once)
      */
-    void insert(JKey &&key, JValue &&value);
+    JValue &insert(JKey &&key, JValue &&value);
 
     /**
      * @brief at
@@ -209,6 +210,13 @@ public:
      * @return std::string
      */
     std::string toString() const;
+
+    /**
+     * @brief Write the same text as toString() into @p os (nested values go into the same stream)
+     *
+     * @param os target stream
+     */
+    void writeTo(std::ostream &os) const;
 
 private:
     template <typename T>

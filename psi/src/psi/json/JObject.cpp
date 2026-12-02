@@ -12,10 +12,11 @@ JObject::JObject(JParent parent)
 {
 }
 
-void JObject::insert(JKey &&key, JValue &&value)
+JValue &JObject::insert(JKey &&key, JValue &&value)
 {
-    const auto it = m_data.emplace(std::make_pair(std::forward<JKey>(key), std::forward<JValue>(value)));
+    const auto it = m_data.emplace(std::forward<JKey>(key), std::forward<JValue>(value));
     m_data_indices.emplace_back(it);
+    return it->second;
 }
 
 const JValue *JObject::at(const JKey &key) const
@@ -52,7 +53,12 @@ JParent JObject::parent() const
 std::string JObject::toString() const
 {
     std::ostringstream os;
+    writeTo(os);
+    return std::move(os).str();
+}
 
+void JObject::writeTo(std::ostream &os) const
+{
     os << "{";
     bool first = true;
     for (const auto &it : m_data_indices) {
@@ -65,9 +71,9 @@ std::string JObject::toString() const
             [&os](auto &&v) {
                 using T = std::decay_t<decltype(v)>;
                 if constexpr (std::is_same_v<T, std::unique_ptr<JObject>>) {
-                    os << v->toString();
+                    v->writeTo(os);
                 } else if constexpr (std::is_same_v<T, std::unique_ptr<JArray>>) {
-                    os << v->toString();
+                    v->writeTo(os);
                 } else if constexpr (std::is_same_v<T, bool>) {
                     os << std::boolalpha << v;
                 } else if constexpr (std::is_same_v<T, std::nullptr_t>) {
@@ -79,13 +85,11 @@ std::string JObject::toString() const
             it->second);
     }
     os << "}";
-
-    return os.str();
 }
 
 std::ostream &JObject::operator<<(std::ostream &os) const
 {
-    os << toString();
+    writeTo(os);
     return os;
 }
 
@@ -237,9 +241,9 @@ T JObject::getString(const JKey &key) const
         return {};
     }
 
-    auto v = std::get<JString>(*optValue.value());
-    T result = getAs<T, JString>(v);
-    return result;
+    // getAs takes the JValue itself: passing the extracted JString made a temporary JValue copy
+    // (and the string was copied once more before that).
+    return getAs<T, JString>(*optValue.value());
 }
 
 template <typename T, typename V>

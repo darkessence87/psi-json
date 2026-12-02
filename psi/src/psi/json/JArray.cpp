@@ -22,7 +22,7 @@ std::optional<std::vector<const JValue *>> JArray::data() const
     for (const auto &v : m_data) {
         result.emplace_back(&v);
     }
-    return m_data.empty() ? std::nullopt : std::make_optional(result);
+    return m_data.empty() ? std::nullopt : std::make_optional(std::move(result));
 }
 
 JParent JArray::parent() const
@@ -32,14 +32,19 @@ JParent JArray::parent() const
 
 std::ostream &JArray::operator<<(std::ostream &os) const
 {
-    os << toString();
+    writeTo(os);
     return os;
 }
 
 std::string JArray::toString() const
 {
     std::ostringstream os;
+    writeTo(os);
+    return std::move(os).str();
+}
 
+void JArray::writeTo(std::ostream &os) const
+{
     os << "[";
     bool first = true;
     for (const auto &value : m_data) {
@@ -51,9 +56,9 @@ std::string JArray::toString() const
             [&os](auto &&v) {
                 using T = std::decay_t<decltype(v)>;
                 if constexpr (std::is_same_v<T, std::unique_ptr<JObject>>) {
-                    os << v->toString();
+                    v->writeTo(os);
                 } else if constexpr (std::is_same_v<T, std::unique_ptr<JArray>>) {
-                    os << v->toString();
+                    v->writeTo(os);
                 } else if constexpr (std::is_same_v<T, std::nullptr_t>) {
                     os << "null";
                 } else if constexpr (std::is_same_v<T, bool>) {
@@ -65,7 +70,6 @@ std::string JArray::toString() const
             value);
     }
     os << "]";
-    return os.str();
 }
 
 } // namespace psi::json

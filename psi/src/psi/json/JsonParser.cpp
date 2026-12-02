@@ -3,7 +3,9 @@
 #include <cstring>
 #include <errno.h>
 #include <fstream>
+#include <array>
 #include <stack>
+#include <string_view>
 
 #include "psi/tools/Tools.h"
 
@@ -19,6 +21,82 @@ namespace psi::json {
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunsafe-buffer-usage"
+
+namespace {
+
+/**
+ * @brief Character source over a string with exactly the std::istream behaviour the parser
+ * relies on (read of one char, unget, eof), without its cost: istringstream copied the whole
+ * input and every one-char read went through a sentry and virtual calls.
+ *
+ * Mirrors the stream state machine, so the parser behaves the same on any input:
+ * - reading past the end sets eof and fail, and leaves the char unchanged;
+ * - once failed, reads do nothing (like a failed sentry);
+ * - unget clears eof first, then fails if the stream has failed or is at the start.
+ */
+class StringCursor
+{
+public:
+    explicit StringCursor(std::string_view data)
+        : m_data(data)
+    {
+    }
+
+    StringCursor &read(char *c, std::streamsize)
+    {
+        if (m_fail) {
+            return *this;
+        }
+        if (m_pos < m_data.size()) {
+            *c = m_data[m_pos++];
+            return *this;
+        }
+        m_eof = true;
+        m_fail = true;
+        return *this;
+    }
+
+    StringCursor &unget()
+    {
+        m_eof = false;
+        if (m_fail) {
+            return *this;
+        }
+        if (m_pos > 0) {
+            --m_pos;
+        } else {
+            m_fail = true;
+        }
+        return *this;
+    }
+
+    bool eof() const
+    {
+        return m_eof;
+    }
+
+private:
+    std::string_view m_data;
+    size_t m_pos = 0;
+    bool m_eof = false;
+    bool m_fail = false;
+};
+
+std::string readFile(std::ifstream &f)
+{
+    f.seekg(0, std::ios::end);
+    const auto size = f.tellg();
+    f.seekg(0, std::ios::beg);
+    if (size <= 0) {
+        return {};
+    }
+    std::string content(static_cast<size_t>(size), '\0');
+    f.read(content.data(), size);
+    content.resize(static_cast<size_t>(f.gcount()));
+    return content;
+}
+
+} // namespace
 
 const char JsonParser::TRUE_STR[4] = {'t', 'r', 'u', 'e'};
 const char JsonParser::FALSE_STR[5] = {'f', 'a', 'l', 's', 'e'};
@@ -36,7 +114,7 @@ JTree JsonParser::loadFromFile(const std::string &fName)
         return {};
     }
 
-    std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::string content = readFile(f); // one read of the known size, not char by char
     f.close();
 
     if (content.empty()) {
@@ -55,7 +133,7 @@ JTree JsonParser::loadFromFile(const std::wstring &fName)
         return {};
     }
 
-    std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::string content = readFile(f); // one read of the known size, not char by char
     f.close();
 
     if (content.empty()) {
@@ -68,8 +146,8 @@ JTree JsonParser::loadFromFile(const std::wstring &fName)
 
 JTree JsonParser::loadFromString(const std::string &str)
 {
-    std::istringstream ss(str, std::ios_base::binary);
-    return parse(ss);
+    StringCursor cursor(str);
+    return parse(cursor);
 }
 
 JTree JsonParser::parse(auto &is)
@@ -131,7 +209,7 @@ bool JsonParser::parseTrue(auto &is, JValue &value)
 {
     uint8_t index = 1;
     while (index < 4) {
-        char t;
+        char t = 0; // unchanged by a read past the end
         is.read(&t, 1);
         if (t != TRUE_STR[index]) {
             return false;
@@ -146,7 +224,7 @@ bool JsonParser::parseFalse(auto &is, JValue &value)
 {
     uint8_t index = 1;
     while (index < 5) {
-        char t;
+        char t = 0; // unchanged by a read past the end
         is.read(&t, 1);
         if (t != FALSE_STR[index]) {
             return false;
@@ -161,7 +239,7 @@ bool JsonParser::parseNull(auto &is, JValue &value)
 {
     uint8_t index = 1;
     while (index < 4) {
-        char t;
+        char t = 0; // unchanged by a read past the end
         is.read(&t, 1);
         if (t != NULL_STR[index]) {
             return false;
@@ -178,7 +256,7 @@ bool JsonParser::parseNumber(auto &is, char c, JValue &value)
     char temp[NUMBER_MAX_LEN];
     std::memset(temp, 0, NUMBER_MAX_LEN);
     temp[index++] = c;
-    char t;
+    char t = 0; // unchanged by a read past the end
     bool containsFloat = false;
 
     auto isFloatChar = [&](char tt) {
@@ -267,7 +345,7 @@ char JsonParser::nextChar(auto &is)
 
 bool JsonParser::nextChildAvailable(auto &is)
 {
-    char c;
+    char c = 0; // unchanged by a read past the end
     do {
         is.read(&c, 1);
         if (std::isspace(c)) {
@@ -280,7 +358,7 @@ bool JsonParser::nextChildAvailable(auto &is)
 
 bool JsonParser::nextParentAvailable(auto &is)
 {
-    char c;
+    char c = 0; // unchanged by a read past the end
     do {
         is.read(&c, 1);
         if (std::isspace(c)) {
@@ -438,11 +516,12 @@ bool JsonParser::parseValue(auto &is, JParent parent, JValue &value)
         return true;
     case '"': {
         is.unget();
-        char str[STR_MAX_LEN];
-        if (!parseString<STR_MAX_LEN>(is, str)) {
+        // One buffer per thread instead of 64 KB of stack for every string value.
+        thread_local std::array<char, STR_MAX_LEN> str;
+        if (!parseString<STR_MAX_LEN>(is, str.data())) {
             return false;
         }
-        value = std::move(str);
+        value = str.data();
         return true;
     }
     case '-':
@@ -484,23 +563,20 @@ bool JsonParser::parseObject(auto &is, JObject &obj, auto &stack)
         return false;
     }
 
-    std::visit(
-        [&](auto &&v) {
-            obj.insert(key, std::move(value));
-            using T = std::decay_t<decltype(v)>;
-            if constexpr (std::is_same_v<std::unique_ptr<JObject>, T>) {
-                if (!nextParentAvailable(is)) {
-                    is.unget();
-                    stack.emplace(std::get_if<std::unique_ptr<JObject>>(obj.at(key))->get());
-                }
-            } else if constexpr (std::is_same_v<std::unique_ptr<JArray>, T>) {
-                if (!nextParentAvailable(is)) {
-                    is.unget();
-                    stack.emplace(std::get_if<std::unique_ptr<JArray>>(obj.at(key))->get());
-                }
-            }
-        },
-        value);
+    // Use the value just inserted: looking it up again by key found the first entry with that key,
+    // so with a repeated key the nested object/array was filled into the wrong (earlier) one.
+    JValue &stored = obj.insert(key, std::move(value));
+    if (auto *childObj = std::get_if<std::unique_ptr<JObject>>(&stored)) {
+        if (!nextParentAvailable(is)) {
+            is.unget();
+            stack.emplace(childObj->get());
+        }
+    } else if (auto *childArr = std::get_if<std::unique_ptr<JArray>>(&stored)) {
+        if (!nextParentAvailable(is)) {
+            is.unget();
+            stack.emplace(childArr->get());
+        }
+    }
 
     putNextObject(is, &obj, stack);
     return true;

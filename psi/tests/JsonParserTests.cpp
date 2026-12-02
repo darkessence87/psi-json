@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <fstream>
 #include <stack>
+#include <string>
+#include <vector>
 
 using namespace psi::json;
 using namespace psi::test;
@@ -390,4 +392,30 @@ TEST(JsonParserTests, toString_array_with_bools)
     const std::string input = R"({"arr":[true,false,true]})";
     auto tree = JsonParser::loadFromString(input);
     EXPECT_EQ(tree.toString(), input);
+}
+
+// A key may repeat in an object. Each nested value must be parsed into its own entry: the parser
+// used to look the just-inserted value up by key, found the first "a", and filled the second
+// object's members into the first one.
+TEST(JsonParserTests, repeated_key_nested_objects_parsed_into_their_own_entries)
+{
+    auto tree = JsonParser::loadFromString(R"({"a":{"x":1},"a":{"y":2},"b":[1,2]})");
+    auto obj = tree.asObject();
+    ASSERT_TRUE(obj.has_value());
+
+    const auto &data = obj.value()->data();
+    EXPECT_EQ(data.count("a"), size_t(2));
+
+    auto range = data.equal_range("a");
+    std::vector<std::string> nested;
+    for (auto itr = range.first; itr != range.second; ++itr) {
+        auto child = std::get_if<std::unique_ptr<JObject>>(&itr->second);
+        ASSERT_TRUE(child != nullptr);
+        nested.push_back((*child)->toString());
+    }
+    EXPECT_EQ(nested.size(), size_t(2));
+    EXPECT_EQ(nested[0], std::string(R"({"x":1})"));
+    EXPECT_EQ(nested[1], std::string(R"({"y":2})"));
+
+    EXPECT_EQ(tree.toString(), std::string(R"({"a":{"x":1},"a":{"y":2},"b":[1,2]})"));
 }
