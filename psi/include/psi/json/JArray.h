@@ -43,6 +43,14 @@ public:
     std::optional<std::vector<const JValue *>> data() const;
 
     /**
+     *  Gives access to the values themselves, in their order. Unlike data() nothing is
+     * allocated; an empty array gives an empty vector.
+     *
+     *  const std::vector<JValue> &
+     */
+    const DataType &values() const;
+
+    /**
      * @brief Gives access to parent
      * 
      * @return JParent 
@@ -70,6 +78,13 @@ public:
      * @param os target stream
      */
     void writeTo(std::ostream &os) const;
+
+    /**
+     *  Append the same text as toString() to  out
+     *
+     *  out target string
+     */
+    void appendTo(std::string &out) const;
 
 private:
     JArray(const JArray &) = delete;

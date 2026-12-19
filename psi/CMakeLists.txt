@@ -4,6 +4,7 @@ set(SOURCES
     src/psi/json/JsonParser.cpp
     src/psi/json/JTree.cpp
     src/psi/json/JTypes.cpp
+    src/psi/json/Writer.cpp
 )
 
 set(target_lib "psi-json")
@@ -32,3 +33,4 @@ if(${PSI_BUILD_TESTS})
 endif()
 
 psi_make_examples("1_JsonExamples" "examples/1_JsonExamples.cpp" "${target_lib}")
+psi_make_examples("2_Json_Benchmark" "examples/2_Benchmark.cpp" "${target_lib}")

@@ -45,14 +45,13 @@ private:
     static bool nextChildAvailable(auto &is);
     static bool nextParentAvailable(auto &is);
     static int8_t convertUtf8Char(uint8_t c, uint8_t result[2]);
-    static int8_t convertUtf8Char(uint16_t c, uint8_t result[3]);
     template <size_t SZ>
-    static bool parseString(auto &is, char *value);
+    static bool parseString(auto &is, char *value, size_t &length);
     static bool parseValue(auto &is, JParent parent, JValue &value);
     static JParent getParent(JParent &parent);
     static bool parseObject(auto &is, JObject &obj, auto &stack);
     static bool parseArray(auto &is, JArray &arr, auto &stack);
-    static void putNextObject(auto &is, JParent object, auto &stack);
+    static bool nextSibling(auto &is, JParent parent, JParent &next);
 
 private:
     static const char TRUE_STR[4];

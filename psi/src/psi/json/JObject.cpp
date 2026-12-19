@@ -1,9 +1,11 @@
 #include "psi/json/JObject.h"
 #include "psi/json/JArray.h"
 
+#include "Writer.h"
 #include "psi/tools/Tools.h"
 
-#include <sstream>
+#include <algorithm>
+#include <ostream>
 
 namespace psi::json {
 
@@ -15,6 +17,10 @@ JObject::JObject(JParent parent)
 JValue &JObject::insert(JKey &&key, JValue &&value)
 {
     const auto it = m_data.emplace(std::forward<JKey>(key), std::forward<JValue>(value));
+    if (m_data_indices.size() == m_data_indices.capacity()) {
+        // room for 8 at once, then twice as much: grown one by one a small object reallocates on almost every key
+        m_data_indices.reserve(std::max<size_t>(8, m_data_indices.capacity() * 2));
+    }
     m_data_indices.emplace_back(it);
     return it->second;
 }
@@ -34,7 +40,8 @@ std::optional<const JValue *> JObject::get(const JKey &key) const
 std::vector<JKey> JObject::getKeys() const
 {
     std::vector<JKey> result;
-    for (auto it : m_data_indices) {
+    result.reserve(m_data_indices.size());
+    for (const auto &it : m_data_indices) {
         result.emplace_back(it->first);
     }
     return result;
@@ -52,39 +59,30 @@ JParent JObject::parent() const
 
 std::string JObject::toString() const
 {
-    std::ostringstream os;
-    writeTo(os);
-    return std::move(os).str();
+    std::string out;
+    appendTo(out);
+    return out;
+}
+
+void JObject::appendTo(std::string &out) const
+{
+    out += '{';
+    bool first = true;
+    for (const auto &it : m_data_indices) {
+        if (!first) {
+            out += ',';
+        }
+        first = false;
+        detail::appendQuoted(out, it->first); // a key is escaped like a string value
+        out += ':';
+        detail::append(out, it->second);
+    }
+    out += '}';
 }
 
 void JObject::writeTo(std::ostream &os) const
 {
-    os << "{";
-    bool first = true;
-    for (const auto &it : m_data_indices) {
-        if (!first) {
-            os << ",";
-        }
-        first = false;
-        os << "\"" << it->first << "\":";
-        std::visit(
-            [&os](auto &&v) {
-                using T = std::decay_t<decltype(v)>;
-                if constexpr (std::is_same_v<T, std::unique_ptr<JObject>>) {
-                    v->writeTo(os);
-                } else if constexpr (std::is_same_v<T, std::unique_ptr<JArray>>) {
-                    v->writeTo(os);
-                } else if constexpr (std::is_same_v<T, bool>) {
-                    os << std::boolalpha << v;
-                } else if constexpr (std::is_same_v<T, std::nullptr_t>) {
-                    os << "null";
-                } else {
-                    os << v;
-                }
-            },
-            it->second);
-    }
-    os << "}";
+    os << toString();
 }
 
 std::ostream &JObject::operator<<(std::ostream &os) const
@@ -122,14 +120,11 @@ std::vector<std::optional<const JObject *>> JObject::getArrayObject(const JKey &
         return {};
     }
 
-    const auto &data = arr->get()->data();
-    if (!data.has_value()) {
-        return {};
-    }
-
+    const auto &values = arr->get()->values();
     std::vector<std::optional<const JObject *>> result;
-    for (auto v : data.value()) {
-        if (auto o = std::get_if<std::unique_ptr<JObject>>(v)) {
+    result.reserve(values.size());
+    for (const auto &v : values) {
+        if (auto o = std::get_if<std::unique_ptr<JObject>>(&v)) {
             result.emplace_back(o->get());
         } else {
             break;
@@ -259,14 +254,11 @@ std::vector<T> JObject::getArrayOf(const JKey &key) const
     }
 
     const auto &arr = std::get<std::unique_ptr<JArray>>(*optValue.value());
-    const auto &data = arr->data();
-    if (!data.has_value()) {
-        return {};
-    }
-
+    const auto &values = arr->values();
     std::vector<T> result;
-    for (const auto &v : data.value()) {
-        result.emplace_back(getAs<T, V>(*v));
+    result.reserve(values.size());
+    for (const auto &v : values) {
+        result.emplace_back(getAs<T, V>(v));
     }
     return result;
 }

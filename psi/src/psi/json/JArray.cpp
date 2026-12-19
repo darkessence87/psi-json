@@ -1,7 +1,10 @@
 #include "psi/json/JArray.h"
 #include "psi/json/JObject.h"
 
-#include <sstream>
+#include "Writer.h"
+
+#include <algorithm>
+#include <ostream>
 
 namespace psi::json {
 
@@ -12,6 +15,10 @@ JArray::JArray(JParent parent)
 
 void JArray::add(JValue &&value)
 {
+    if (m_data.size() == m_data.capacity()) {
+        // room for 4 at once, then twice as much (see JObject::insert)
+        m_data.reserve(std::max<size_t>(4, m_data.capacity() * 2));
+    }
     m_data.emplace_back(std::forward<JValue>(value));
 }
 
@@ -23,6 +30,11 @@ std::optional<std::vector<const JValue *>> JArray::data() const
         result.emplace_back(&v);
     }
     return m_data.empty() ? std::nullopt : std::make_optional(std::move(result));
+}
+
+const JArray::DataType &JArray::values() const
+{
+    return m_data;
 }
 
 JParent JArray::parent() const
@@ -38,38 +50,28 @@ std::ostream &JArray::operator<<(std::ostream &os) const
 
 std::string JArray::toString() const
 {
-    std::ostringstream os;
-    writeTo(os);
-    return std::move(os).str();
+    std::string out;
+    appendTo(out);
+    return out;
+}
+
+void JArray::appendTo(std::string &out) const
+{
+    out += '[';
+    bool first = true;
+    for (const auto &value : m_data) {
+        if (!first) {
+            out += ',';
+        }
+        first = false;
+        detail::append(out, value);
+    }
+    out += ']';
 }
 
 void JArray::writeTo(std::ostream &os) const
 {
-    os << "[";
-    bool first = true;
-    for (const auto &value : m_data) {
-        if (!first) {
-            os << ",";
-        }
-        first = false;
-        std::visit(
-            [&os](auto &&v) {
-                using T = std::decay_t<decltype(v)>;
-                if constexpr (std::is_same_v<T, std::unique_ptr<JObject>>) {
-                    v->writeTo(os);
-                } else if constexpr (std::is_same_v<T, std::unique_ptr<JArray>>) {
-                    v->writeTo(os);
-                } else if constexpr (std::is_same_v<T, std::nullptr_t>) {
-                    os << "null";
-                } else if constexpr (std::is_same_v<T, bool>) {
-                    os << std::boolalpha << v;
-                } else {
-                    os << v;
-                }
-            },
-            value);
-    }
-    os << "]";
+    os << toString();
 }
 
 } // namespace psi::json

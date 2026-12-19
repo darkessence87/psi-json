@@ -218,6 +218,13 @@ public:
      */
     void writeTo(std::ostream &os) const;
 
+    /**
+     *  Append the same text as toString() to  out
+     *
+     *  out target string
+     */
+    void appendTo(std::string &out) const;
+
 private:
     template <typename T>
     T getNumber(const JKey &key) const;
